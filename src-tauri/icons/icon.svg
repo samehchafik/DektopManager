@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <!-- Monitor body -->
+  <rect x="64" y="80" width="384" height="268" rx="16" ry="16" fill="none" stroke="#1a1a1a" stroke-width="28"/>
+  <!-- Screen area -->
+  <rect x="88" y="104" width="336" height="220" rx="4" ry="4" fill="#1a1a1a"/>
+  <!-- Taskbar inside screen -->
+  <rect x="88" y="296" width="336" height="28" fill="#3a3a3a"/>
+  <!-- Desktop icons dots -->
+  <rect x="108" y="124" width="24" height="24" rx="4" fill="#555"/>
+  <rect x="142" y="124" width="24" height="24" rx="4" fill="#555"/>
+  <!-- Stand neck -->
+  <rect x="232" y="348" width="48" height="52" rx="4" fill="#1a1a1a"/>
+  <!-- Stand base -->
+  <rect x="176" y="396" width="160" height="24" rx="8" fill="#1a1a1a"/>
+</svg>
