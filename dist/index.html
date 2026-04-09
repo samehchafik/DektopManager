@@ -18,6 +18,12 @@
       background: rgba(20, 20, 20, 0.85);
       border-radius: 12px;
       border: 1px solid rgba(255,255,255,0.15);
+      cursor: grab;
+      opacity: 1;
+      transition: opacity 1.5s ease-out;
+    }
+    .container.fade-out {
+      opacity: 0;
     }
     .close-btn {
       position: absolute;
@@ -37,10 +43,11 @@
       justify-content: center;
       border-radius: 50%;
       transition: all 0.15s;
+      z-index: 10;
     }
     .close-btn:hover {
       color: rgba(255, 255, 255, 0.9);
-      background: rgba(255, 255, 255, 0.1);
+      background: rgba(255, 255, 255, 0.15);
     }
     .bureau-name {
       font-family: -apple-system, BlinkMacSystemFont, 'SF Pro Display', sans-serif;
@@ -50,41 +57,268 @@
       letter-spacing: 1px;
       user-select: none;
       text-align: center;
+      cursor: default;
+    }
+    .bureau-input {
+      font-family: -apple-system, BlinkMacSystemFont, 'SF Pro Display', sans-serif;
+      font-size: 18px;
+      font-weight: 300;
+      color: rgba(255, 255, 255, 0.9);
+      letter-spacing: 1px;
+      text-align: center;
+      background: rgba(255, 255, 255, 0.1);
+      border: 1px solid rgba(255, 255, 255, 0.3);
+      border-radius: 6px;
+      outline: none;
+      width: 130px;
+      padding: 2px 6px;
+      display: none;
+    }
+    .bureau-input:focus {
+      border-color: rgba(255, 255, 255, 0.5);
+    }
+    .nav-arrow {
+      position: absolute;
+      top: 0;
+      width: 20%;
+      height: 100%;
+      border: none;
+      background: transparent;
+      color: rgba(255, 255, 255, 0.2);
+      font-size: 20px;
+      cursor: pointer;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      transition: all 0.2s;
+      padding: 0;
+      z-index: 1;
+    }
+    .nav-arrow:hover {
+      color: rgba(255, 255, 255, 0.8);
+      background: rgba(255, 255, 255, 0.06);
+    }
+    .nav-arrow:active {
+      background: rgba(255, 255, 255, 0.12);
+    }
+    .nav-arrow.left {
+      left: 0;
+      border-radius: 12px 0 0 12px;
+    }
+    .nav-arrow.right {
+      right: 0;
+      border-radius: 0 12px 12px 0;
+    }
+    .nav-arrow.hidden {
+      display: none;
     }
   </style>
 </head>
 <body>
   <div class="container">
-    <button class="close-btn" id="closeBtn">✕</button>
-    <div class="bureau-name" id="bureauName">Bureau —</div>
+    <button class="nav-arrow left hidden" id="navLeft">&#x2039;</button>
+    <button class="close-btn" id="closeBtn">&#x2715;</button>
+    <div class="bureau-name" id="bureauName">Bureau &mdash;</div>
+    <input class="bureau-input" id="bureauInput" type="text" placeholder="Nom..." />
+    <button class="nav-arrow right hidden" id="navRight">&#x203A;</button>
   </div>
   <script>
     const { invoke } = window.__TAURI__.core;
     const { getCurrentWindow } = window.__TAURI__.window;
 
+    const nameEl = document.getElementById('bureauName');
+    const inputEl = document.getElementById('bureauInput');
+    const containerEl = document.querySelector('.container');
+    const navLeftEl = document.getElementById('navLeft');
+    const navRightEl = document.getElementById('navRight');
+    let currentSpaceId = null;
+    let isEditing = false;
+    let pressTimer = null;
+    const LONG_PRESS_MS = 500;
+
+    // ── Auto-hide after inactivity ───────────────────────────────────
+
+    const AUTO_HIDE_SECONDS = 3;
+    const FADE_DURATION_MS = 1500;
+    let autoHideTimer = null;
+    let fadeTimer = null;
+
+    function startAutoHide() {
+      if (autoHideTimer) clearTimeout(autoHideTimer);
+      if (fadeTimer) clearTimeout(fadeTimer);
+      containerEl.classList.remove('fade-out');
+
+      autoHideTimer = setTimeout(() => {
+        containerEl.classList.add('fade-out');
+        fadeTimer = setTimeout(async () => {
+          await getCurrentWindow().hide();
+          containerEl.classList.remove('fade-out');
+        }, FADE_DURATION_MS);
+      }, AUTO_HIDE_SECONDS * 1000);
+    }
+
+    function resetAutoHide() {
+      startAutoHide();
+    }
+
+    // Any interaction or hover resets the timer
+    document.addEventListener('mousedown', resetAutoHide);
+    document.addEventListener('keydown', resetAutoHide);
+    document.addEventListener('mousemove', resetAutoHide);
+
+    // Start first auto-hide cycle
+    startAutoHide();
+
+    // ── Polling + space change detection ─────────────────────────────
+
+    let previousSpaceId = null;
+
     async function updateSpace() {
+      if (isEditing) return;
       try {
-        const num = await invoke('get_current_space');
-        document.getElementById('bureauName').textContent = 'Bureau ' + num;
+        const result = await invoke('get_space_with_name');
+        const newSpaceId = result.space_id;
+        const displayName = result.name || ('Bureau ' + result.index);
+        nameEl.textContent = displayName;
+
+        // Update navigation arrows
+        updateArrows(result.index, result.total);
+
+        // Detect space change → wake up the window
+        if (previousSpaceId !== null && newSpaceId !== previousSpaceId) {
+          const win = getCurrentWindow();
+          await win.show();
+          await win.setFocus();
+          // Start a new auto-hide cycle
+          startAutoHide();
+        }
+
+        previousSpaceId = newSpaceId;
+        currentSpaceId = newSpaceId;
       } catch (e) {
-        document.getElementById('bureauName').textContent = 'Bureau ?';
+        nameEl.textContent = 'Bureau ?';
       }
     }
 
     updateSpace();
     setInterval(updateSpace, 1000);
 
-    // Close button hides the window
-    document.getElementById('closeBtn').addEventListener('click', async () => {
-      const win = getCurrentWindow();
-      await win.hide();
+    // ── Navigation arrows ──────────────────────────────────────────────
+
+    function updateArrows(index, total) {
+      if (index > 1) {
+        navLeftEl.classList.remove('hidden');
+      } else {
+        navLeftEl.classList.add('hidden');
+      }
+      if (index < total) {
+        navRightEl.classList.remove('hidden');
+      } else {
+        navRightEl.classList.add('hidden');
+      }
+    }
+
+    navLeftEl.addEventListener('click', async (e) => {
+      e.stopPropagation();
+      try {
+        await invoke('switch_space', { direction: 'left' });
+      } catch (err) {
+        console.error('Switch left failed:', err);
+      }
     });
 
-    // Prevent default close — handled by Rust
-    const win = getCurrentWindow();
-    win.onCloseRequested(async (event) => {
+    navRightEl.addEventListener('click', async (e) => {
+      e.stopPropagation();
+      try {
+        await invoke('switch_space', { direction: 'right' });
+      } catch (err) {
+        console.error('Switch right failed:', err);
+      }
+    });
+
+    // ── Close button ─────────────────────────────────────────────────
+
+    document.getElementById('closeBtn').addEventListener('click', async () => {
+      await getCurrentWindow().hide();
+    });
+
+    // ── Long-press to rename ─────────────────────────────────────────
+
+    nameEl.addEventListener('mousedown', (e) => {
+      if (e.button !== 0) return; // Left click only
+      pressTimer = setTimeout(() => startEditing(), LONG_PRESS_MS);
+    });
+    nameEl.addEventListener('mouseup', () => clearTimeout(pressTimer));
+    nameEl.addEventListener('mouseleave', () => clearTimeout(pressTimer));
+
+    function startEditing() {
+      if (!currentSpaceId) return;
+      isEditing = true;
+
+      // Pre-fill with current custom name (empty if default "Bureau X")
+      const currentText = nameEl.textContent;
+      inputEl.value = currentText.startsWith('Bureau ') ? '' : currentText;
+
+      nameEl.style.display = 'none';
+      inputEl.style.display = 'block';
+      inputEl.focus();
+      inputEl.select();
+    }
+
+    async function commitEdit() {
+      if (!isEditing) return;
+      isEditing = false;
+
+      const newName = inputEl.value.trim();
+      inputEl.style.display = 'none';
+      nameEl.style.display = 'block';
+
+      if (currentSpaceId) {
+        try {
+          await invoke('set_space_name', { spaceId: currentSpaceId, name: newName });
+        } catch (e) {
+          console.error('Failed to save name:', e);
+        }
+      }
+
+      // Force immediate refresh
+      await updateSpace();
+    }
+
+    function cancelEdit() {
+      if (!isEditing) return;
+      isEditing = false;
+      inputEl.style.display = 'none';
+      nameEl.style.display = 'block';
+    }
+
+    inputEl.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        commitEdit();
+      }
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        cancelEdit();
+      }
+    });
+
+    inputEl.addEventListener('blur', () => commitEdit());
+
+    // ── Drag to move window ─────────────────────────────────────────
+
+    containerEl.addEventListener('mousedown', (e) => {
+      // Don't drag if clicking on buttons, input, or nav arrows
+      if (e.target.closest('.close-btn, .nav-arrow, .bureau-input')) return;
+      if (e.button !== 0) return;
+      getCurrentWindow().startDragging();
+    });
+
+    // ── Prevent default close — handled by Rust ──────────────────────
+
+    getCurrentWindow().onCloseRequested(async (event) => {
       event.preventDefault();
-      await win.hide();
+      await getCurrentWindow().hide();
     });
   </script>
 </body>
